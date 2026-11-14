@@ -5,6 +5,8 @@
 //! or waypoints). Game-specific crates wrap or embed [`LevelWorldSpec`] inside
 //! their own level schemas alongside mode rules, enemies, and pickups.
 
+use std::collections::HashMap;
+
 use game_types::{EntityId, Vec3};
 use physics_api::{
     DynamicBodyDesc, HeightFieldDesc, PhantomBehavior, PhantomColliderDesc, PhysicsError,
@@ -46,6 +48,60 @@ impl Default for LevelColor {
     }
 }
 
+/// Loop behavior for animation clip playback in 3D renderers (such as React Three Fiber).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AnimationLoopMode {
+    #[serde(rename = "repeat")]
+    Repeat,
+    #[serde(rename = "once")]
+    Once,
+    #[serde(rename = "pingpong")]
+    PingPong,
+}
+
+impl Default for AnimationLoopMode {
+    fn default() -> Self {
+        Self::Repeat
+    }
+}
+
+/// Exact playback and crossfading parameters for an animation clip in visual renderers.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnimationClipConfig {
+    /// Name of the animation action/clip in the 3D GLB model (e.g. "Soldier_Walk").
+    pub clip: String,
+    /// Blend transition time in seconds when switching to this animation (default: 0.20s).
+    #[serde(default = "default_crossfade_sec")]
+    pub crossfade_sec: f32,
+    /// Playback speed multiplier (default: 1.0).
+    #[serde(default = "default_anim_speed")]
+    pub speed: f32,
+    /// Loop behavior: repeat, once, or pingpong (default: repeat).
+    #[serde(default)]
+    pub loop_mode: AnimationLoopMode,
+    /// If true, freezes on the final frame instead of resetting (ideal for death or doors).
+    #[serde(default)]
+    pub clamp_when_finished: bool,
+}
+
+fn default_crossfade_sec() -> f32 {
+    0.20
+}
+
+fn default_anim_speed() -> f32 {
+    1.0
+}
+
+/// Profile grouping state-to-clip mappings for an entity or prop archetype.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AnimationProfile {
+    /// Human-readable label (e.g. "Soldier Standard Combat").
+    pub name: String,
+    /// Dictionary of state keys ("patrol", "chase", "attack", "reloading", "dead", "idle") to clip configs.
+    #[serde(default)]
+    pub states: HashMap<String, AnimationClipConfig>,
+}
+
 /// An immovable collider in the level, such as ground planes, walls, or cover blocks.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LevelStaticObject {
@@ -62,8 +118,11 @@ pub struct LevelStaticObject {
     #[serde(default)]
     pub color: LevelColor,
     /// Optional asset key used by visual renderers (e.g. R3F) to load high-detail 3D meshes.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visual_key: Option<String>,
+    /// Optional named animation profile defined in [`LevelWorldSpec::animation_profiles`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation_profile: Option<String>,
 }
 
 /// A movable physical prop in the level, such as a wooden crate or heavy barrel.
@@ -87,8 +146,11 @@ pub struct LevelDynamicObject {
     #[serde(default)]
     pub color: LevelColor,
     /// Optional asset key used by visual renderers (e.g. R3F) to load high-detail 3D meshes.
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visual_key: Option<String>,
+    /// Optional named animation profile defined in [`LevelWorldSpec::animation_profiles`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animation_profile: Option<String>,
 }
 
 /// A non-blocking sensor or raycast volume placed in the world.
@@ -148,6 +210,9 @@ pub struct LevelWorldSpec {
     /// Named markers for spawns, checkpoints, or patrol points.
     #[serde(default)]
     pub markers: Vec<LevelMarker>,
+    /// Reusable animation profiles keyed by name (e.g. "soldier_standard", "tollgate_barrier").
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub animation_profiles: HashMap<String, AnimationProfile>,
 }
 
 fn default_schema_version() -> u32 {
@@ -164,6 +229,7 @@ impl Default for LevelWorldSpec {
             dynamic_objects: Vec::new(),
             triggers: Vec::new(),
             markers: Vec::new(),
+            animation_profiles: HashMap::new(),
         }
     }
 }
@@ -814,6 +880,7 @@ pub fn generate_heightfield_floor(
         )),
         color: options.color,
         visual_key: None,
+        animation_profile: None,
     }
 }
 
@@ -989,6 +1056,8 @@ mod tests {
         LevelTriggerVolume, LevelWorldSpec, TerrainFloorOptions, TerrainPreset,
         generate_heightfield_floor, spawn_level_world,
     };
+    use std::collections::HashMap;
+
     use game_types::{EntityId, Vec3};
     use physics_api::{
         CharacterDesc, CharacterMoveResult, DynamicBodyDesc, HeightFieldDesc, PhantomBehavior,
@@ -1124,6 +1193,7 @@ mod tests {
                 transform: PhysicsTransform::IDENTITY,
                 color: LevelColor::rgb(0.3, 0.35, 0.4),
                 visual_key: None,
+                animation_profile: None,
             }],
             dynamic_objects: vec![LevelDynamicObject {
                 id: EntityId::new(10),
@@ -1137,6 +1207,7 @@ mod tests {
                 elasticity: 0.1,
                 color: LevelColor::rgb(0.65, 0.45, 0.25),
                 visual_key: None,
+                animation_profile: None,
             }],
             triggers: vec![LevelTriggerVolume {
                 id: EntityId::new(20),
@@ -1155,6 +1226,7 @@ mod tests {
                 kind: "player_spawn".to_owned(),
                 transform: PhysicsTransform::from_position(Vec3::new(0.0, 1.0, 5.0)),
             }],
+            animation_profiles: HashMap::new(),
         };
 
         let spawned = spawn_level_world(&mut world, &spec).expect("spawn should succeed");
@@ -1218,6 +1290,7 @@ mod tests {
             transform: PhysicsTransform::IDENTITY,
             color: LevelColor::default(),
             visual_key: None,
+            animation_profile: None,
         };
         world_spec.static_objects = vec![custom_hf];
         // u=0.25, v=0.25 -> u+v <= 1 -> 0 + 0.25*(2-0) + 0.25*(4-0) = 1.5
@@ -1254,6 +1327,7 @@ mod tests {
                 transform: PhysicsTransform::IDENTITY,
                 color: LevelColor::default(),
                 visual_key: None,
+                animation_profile: None,
             }],
             ..LevelWorldSpec::default()
         };
@@ -1309,6 +1383,7 @@ mod tests {
                 transform: PhysicsTransform::IDENTITY,
                 color: LevelColor::default(),
                 visual_key: None,
+                animation_profile: None,
             }],
             ..LevelWorldSpec::default()
         };
@@ -1328,6 +1403,7 @@ mod tests {
             transform: PhysicsTransform::from_position(Vec3::new(4.0, 0.0, 4.0)),
             color: LevelColor::default(),
             visual_key: None,
+            animation_profile: None,
         };
         world.seat_static_upright(&mut cover, 2.0);
         assert_eq!(cover.transform.rotation, Quaternion::IDENTITY);
@@ -1384,6 +1460,7 @@ mod tests {
                 transform: PhysicsTransform::IDENTITY,
                 color: LevelColor::default(),
                 visual_key: None,
+                animation_profile: None,
             }],
             ..LevelWorldSpec::default()
         };
@@ -1400,6 +1477,7 @@ mod tests {
             transform: PhysicsTransform::new(Vec3::new(4.0, 0.0, 4.0), yaw_90),
             color: LevelColor::default(),
             visual_key: None,
+            animation_profile: None,
         };
         world.seat_static_upright(&mut rotated_wall, 2.0);
         let (ry, rp, rr) = rotated_wall.transform.rotation.to_euler_yxz();
@@ -1422,6 +1500,7 @@ mod tests {
             transform: PhysicsTransform::new(Vec3::new(4.0, 0.0, 4.0), pitch_20),
             color: LevelColor::default(),
             visual_key: None,
+            animation_profile: None,
         };
         world.seat_static_upright(&mut pitched_ramp, 1.0);
         let (_, rp2, _) = pitched_ramp.transform.rotation.to_euler_yxz();
