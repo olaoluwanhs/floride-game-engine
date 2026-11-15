@@ -215,30 +215,140 @@ fn subdivide_interval(
     }
 }
 
-/// Constructs a rotation [`Quaternion`] aligning local `+Z` (forward) with `tangent`,
-/// keeping local `+Y` (up) aligned with world `+Y` where possible.
-pub fn tangent_to_rotation(tangent: &Vec3) -> Quaternion {
-    let t = tangent.normalized_or(Vec3::new(0.0, 0.0, 1.0));
-    let up = if t.y.abs() > 0.99 {
-        Vec3::new(0.0, 0.0, 1.0)
-    } else {
-        Vec3::UP
-    };
-    let right = up.cross_product(&t).normalized_or(Vec3::new(1.0, 0.0, 0.0));
-    let true_up = t.cross_product(&right).normalized_or(Vec3::UP);
+/// An orthonormal reference frame along a 3D curve.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CurveFrame {
+    /// Unit vector pointing right (local +X).
+    pub right: Vec3,
+    /// Unit vector pointing up (local +Y).
+    pub up: Vec3,
+    /// Unit vector pointing along the forward tangent (local +Z).
+    pub tangent: Vec3,
+}
 
-    // Matrix columns: X = right, Y = true_up, Z = tangent
+impl CurveFrame {
+    /// Creates a new curve frame from orthonormal vectors.
+    pub const fn new(right: Vec3, up: Vec3, tangent: Vec3) -> Self {
+        Self { right, up, tangent }
+    }
+
+    /// Converts this orthonormal frame into a rotation [`Quaternion`].
+    pub fn to_quaternion(&self) -> Quaternion {
+        basis_to_quaternion(&self.right, &self.up, &self.tangent)
+    }
+
+    /// Applies a roll/tilt angle in radians around the forward tangent vector.
+    pub fn with_tilt(&self, tilt_rad: f32) -> Self {
+        if tilt_rad.abs() < 1e-6 {
+            return *self;
+        }
+        let cos = tilt_rad.cos();
+        let sin = tilt_rad.sin();
+        let new_right = self
+            .right
+            .scale(cos)
+            .add(&self.up.scale(sin))
+            .normalized_or(self.right);
+        let new_up = self
+            .tangent
+            .cross_product(&new_right)
+            .normalized_or(self.up);
+        Self {
+            right: new_right,
+            up: new_up,
+            tangent: self.tangent,
+        }
+    }
+}
+
+/// Computes Rotation Minimizing Frames (RMF / Bishop frames) along a sequence of curve samples
+/// using the Double Reflection Method (Wang et al., 2008).
+///
+/// This avoids 180-degree flips (gimbal lock) on steep slopes, compound highway curves,
+/// and vertical loops.
+pub fn compute_rmf_frames(samples: &[BezierSample], initial_up: Option<Vec3>) -> Vec<CurveFrame> {
+    if samples.is_empty() {
+        return Vec::new();
+    }
+    let mut frames = Vec::with_capacity(samples.len());
+
+    // Initial frame at samples[0]
+    let t0 = samples[0].tangent.normalized_or(Vec3::new(0.0, 0.0, 1.0));
+    let up_hint = initial_up.unwrap_or_else(|| {
+        if t0.y.abs() > 0.99 {
+            Vec3::new(0.0, 0.0, 1.0)
+        } else {
+            Vec3::UP
+        }
+    });
+    let r0 = up_hint.cross_product(&t0).normalized_or(Vec3::new(1.0, 0.0, 0.0));
+    let u0 = t0.cross_product(&r0).normalized_or(Vec3::UP);
+
+    frames.push(CurveFrame {
+        right: r0,
+        up: u0,
+        tangent: t0,
+    });
+
+    for i in 0..samples.len().saturating_sub(1) {
+        let x_i = samples[i].position;
+        let x_next = samples[i + 1].position;
+        let t_next = samples[i + 1].tangent.normalized_or(t0);
+
+        let v1 = x_next.subtract(&x_i);
+        let c1 = v1.dot_product(&v1);
+
+        let f_curr = frames[i];
+        if c1 < 1e-8 {
+            frames.push(CurveFrame {
+                right: f_curr.right,
+                up: f_curr.up,
+                tangent: t_next,
+            });
+            continue;
+        }
+
+        // First reflection across plane bisecting x_i and x_next
+        let r_l = f_curr.right.subtract(&v1.scale(2.0 * v1.dot_product(&f_curr.right) / c1));
+        let t_l = f_curr.tangent.subtract(&v1.scale(2.0 * v1.dot_product(&f_curr.tangent) / c1));
+
+        // Second reflection across plane bisecting t_l and t_next
+        let v2 = t_next.subtract(&t_l);
+        let c2 = v2.dot_product(&v2);
+
+        let r_next = if c2 < 1e-8 {
+            r_l
+        } else {
+            r_l.subtract(&v2.scale(2.0 * v2.dot_product(&r_l) / c2))
+        }
+        .normalized_or(f_curr.right);
+
+        let u_next = t_next.cross_product(&r_next).normalized_or(f_curr.up);
+
+        frames.push(CurveFrame {
+            right: r_next,
+            up: u_next,
+            tangent: t_next,
+        });
+    }
+
+    frames
+}
+
+/// Converts an orthonormal basis (`right`, `up`, `forward`) into a rotation [`Quaternion`].
+pub fn basis_to_quaternion(right: &Vec3, up: &Vec3, forward: &Vec3) -> Quaternion {
+    // Matrix columns: X = right, Y = up, Z = forward
     let r00 = right.x;
     let r10 = right.y;
     let r20 = right.z;
 
-    let r01 = true_up.x;
-    let r11 = true_up.y;
-    let r21 = true_up.z;
+    let r01 = up.x;
+    let r11 = up.y;
+    let r21 = up.z;
 
-    let r02 = t.x;
-    let r12 = t.y;
-    let r22 = t.z;
+    let r02 = forward.x;
+    let r12 = forward.y;
+    let r22 = forward.z;
 
     let trace = r00 + r11 + r22;
     if trace > 0.0 {
@@ -282,6 +392,20 @@ pub fn tangent_to_rotation(tangent: &Vec3) -> Quaternion {
         )
         .normalized()
     }
+}
+
+/// Constructs a rotation [`Quaternion`] aligning local `+Z` (forward) with `tangent`,
+/// keeping local `+Y` (up) aligned with world `+Y` where possible.
+pub fn tangent_to_rotation(tangent: &Vec3) -> Quaternion {
+    let t = tangent.normalized_or(Vec3::new(0.0, 0.0, 1.0));
+    let up = if t.y.abs() > 0.99 {
+        Vec3::new(0.0, 0.0, 1.0)
+    } else {
+        Vec3::UP
+    };
+    let right = up.cross_product(&t).normalized_or(Vec3::new(1.0, 0.0, 0.0));
+    let true_up = t.cross_product(&right).normalized_or(Vec3::UP);
+    basis_to_quaternion(&right, &true_up, &t)
 }
 
 #[cfg(test)]
@@ -375,5 +499,46 @@ mod tests {
         let forward_angled = rot_angled.rotate_vec(&Vec3::new(0.0, 0.0, 1.0));
         assert!((forward_angled.x - angled_tangent.x).abs() < 1e-4);
         assert!((forward_angled.z - angled_tangent.z).abs() < 1e-4);
+    }
+
+    #[test]
+    fn test_compute_rmf_frames_continuity() {
+        // Vertical arch / steep curve loop
+        let curve = CubicBezier3::new(
+            [0.0, 0.0, 0.0],
+            [0.0, 15.0, 5.0],
+            [0.0, 15.0, 15.0],
+            [0.0, 0.0, 20.0],
+        );
+        let samples = adaptive_sample(&curve, 1.0, 5.0f32.to_radians());
+        let frames = compute_rmf_frames(&samples, Some(Vec3::UP));
+        assert_eq!(frames.len(), samples.len());
+
+        // Check continuity of the right and up vectors along the entire loop
+        for window in frames.windows(2) {
+            let f0 = &window[0];
+            let f1 = &window[1];
+            let dot_right = f0.right.dot_product(&f1.right);
+            let dot_up = f0.up.dot_product(&f1.up);
+            // Neighboring frames should have very high alignment (> 0.95), no sudden 180-deg flips
+            assert!(
+                dot_right > 0.95,
+                "dot_right was {dot_right}, expected > 0.95"
+            );
+            assert!(dot_up > 0.95, "dot_up was {dot_up}, expected > 0.95");
+        }
+    }
+
+    #[test]
+    fn test_curve_frame_with_tilt() {
+        let frame = CurveFrame::new(
+            Vec3::new(1.0, 0.0, 0.0),
+            Vec3::new(0.0, 1.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+        );
+        let tilted = frame.with_tilt(90.0f32.to_radians());
+        // 90 deg tilt rolls right into +Y and up into -X
+        assert!((tilted.right.y - 1.0).abs() < 1e-5);
+        assert!((tilted.up.x - (-1.0)).abs() < 1e-5);
     }
 }

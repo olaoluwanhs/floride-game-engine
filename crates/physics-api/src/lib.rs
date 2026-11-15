@@ -12,7 +12,10 @@ mod primitive_shape;
 mod shared_types;
 mod world;
 
-pub use bezier::{adaptive_sample, bezier_point, bezier_tangent, BezierSample, CubicBezier3};
+pub use bezier::{
+    adaptive_sample, basis_to_quaternion, bezier_point, bezier_tangent, compute_rmf_frames,
+    BezierSample, CubicBezier3, CurveFrame,
+};
 pub use error::PhysicsError;
 pub use height_field_type::HeightFieldDesc;
 pub use phantom_types::{PhantomBehavior, PhantomColliderDesc, PhantomOverlap, PhantomRayHit};

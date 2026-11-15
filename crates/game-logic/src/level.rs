@@ -180,12 +180,75 @@ pub struct LevelTriggerVolume {
 /// A generic authored marker in world space, such as a spawn point or waypoint.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct LevelMarker {
+    /// Optional stable identifier for this marker.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     /// Human-readable name for the marker.
     pub name: String,
-    /// Marker role understood by the game layer (for example `"player_spawn"`).
+    /// Marker role understood by the game layer (for example `"player_spawn"`, `"enemy"`, `"pickup"`, `"patrol_node"`).
     pub kind: String,
     /// Marker world position and facing rotation.
     pub transform: PhysicsTransform,
+    /// Game-specific parameter payload (such as weapon, archetype, or patrol speed).
+    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
+    pub properties: serde_json::Value,
+}
+
+impl LevelMarker {
+    /// Creates a new marker with standard parameters.
+    pub fn new(name: impl Into<String>, kind: impl Into<String>, transform: PhysicsTransform) -> Self {
+        Self {
+            id: None,
+            name: name.into(),
+            kind: kind.into(),
+            transform,
+            properties: serde_json::Value::Null,
+        }
+    }
+
+    /// Attaches an identifier to this marker.
+    pub fn with_id(mut self, id: impl Into<String>) -> Self {
+        self.id = Some(id.into());
+        self
+    }
+
+    /// Attaches properties to this marker.
+    pub fn with_properties(mut self, properties: serde_json::Value) -> Self {
+        self.properties = properties;
+        self
+    }
+}
+
+/// Universal level specification envelope wrapping a [`LevelWorldSpec`] and game-specific data.
+///
+/// This envelope standardizes level metadata across all current and future games built on Floride.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct LevelSpec<TGameplay = serde_json::Value> {
+    /// Schema version for the level envelope.
+    #[serde(default = "default_schema_version")]
+    pub schema_version: u32,
+    /// Stable identifier for the level (for example `"ng_lagos_01"`).
+    pub level_id: String,
+    /// Human-readable title for the level (for example `"Lagos — Third Mainland Bridge"`).
+    pub title: String,
+    /// Physical and spatial world layout (geometry, bodies, triggers, markers).
+    pub world: LevelWorldSpec,
+    /// Game-specific rules, spawns, and configuration payload.
+    #[serde(default)]
+    pub gameplay: TGameplay,
+}
+
+impl<TGameplay: Default> LevelSpec<TGameplay> {
+    /// Creates a new level envelope with default gameplay data.
+    pub fn new(level_id: impl Into<String>, title: impl Into<String>, world: LevelWorldSpec) -> Self {
+        Self {
+            schema_version: LEVEL_WORLD_SCHEMA_VERSION,
+            level_id: level_id.into(),
+            title: title.into(),
+            world,
+            gameplay: TGameplay::default(),
+        }
+    }
 }
 
 /// Renderer-independent specification of a level's physical world.
@@ -1222,9 +1285,11 @@ mod tests {
                 color: LevelColor::rgba(0.2, 0.85, 0.35, 0.35),
             }],
             markers: vec![LevelMarker {
+                id: None,
                 name: "start".to_owned(),
                 kind: "player_spawn".to_owned(),
                 transform: PhysicsTransform::from_position(Vec3::new(0.0, 1.0, 5.0)),
+                properties: serde_json::Value::Null,
             }],
             animation_profiles: HashMap::new(),
         };

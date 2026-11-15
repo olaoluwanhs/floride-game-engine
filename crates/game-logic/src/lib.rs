@@ -12,7 +12,7 @@ pub mod vitals;
 
 pub use level::{
     AnimationClipConfig, AnimationLoopMode, AnimationProfile, LEVEL_WORLD_SCHEMA_VERSION,
-    LevelColor, LevelDynamicObject, LevelMarker, LevelStaticObject, LevelTriggerVolume,
+    LevelColor, LevelDynamicObject, LevelMarker, LevelSpec, LevelStaticObject, LevelTriggerVolume,
     LevelWorldSpec, SpawnedDynamicBody, SpawnedLevelWorld, SpawnedStaticObject, SpawnedTrigger,
     TerrainFloorOptions, TerrainFootprintStats, TerrainPreset, generate_heightfield_floor,
     sample_heightfield_y, shape_rotated_footprint_extents, spawn_level_world,

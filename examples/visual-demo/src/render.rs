@@ -695,15 +695,24 @@ impl<'a> MeshBuilder<'a> {
         max_segment_len_m: f32,
         max_tangent_angle_deg: f32,
     ) {
-        use physics_api::bezier::{adaptive_sample, tangent_to_rotation};
+        use physics_api::bezier::{adaptive_sample, compute_rmf_frames, tangent_to_rotation};
         let max_angle_rad = max_tangent_angle_deg.to_radians();
 
         for curve in segments {
             let samples = adaptive_sample(curve, max_segment_len_m, max_angle_rad);
-            for window in samples.windows(2) {
+            let frames = compute_rmf_frames(&samples, None);
+            for (i, window) in samples.windows(2).enumerate() {
                 let (curr, next) = (&window[0], &window[1]);
-                let curr_rot_q = tangent_to_rotation(&curr.tangent);
-                let next_rot_q = tangent_to_rotation(&next.tangent);
+                let curr_rot_q = if i < frames.len() {
+                    frames[i].to_quaternion()
+                } else {
+                    tangent_to_rotation(&curr.tangent)
+                };
+                let next_rot_q = if i + 1 < frames.len() {
+                    frames[i + 1].to_quaternion()
+                } else {
+                    tangent_to_rotation(&next.tangent)
+                };
                 let curr_rot = Quat::from_xyzw(
                     curr_rot_q.x,
                     curr_rot_q.y,

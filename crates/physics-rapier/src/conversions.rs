@@ -350,7 +350,7 @@ fn bezier_rect_shape(
     max_segment_len_m: f32,
     max_tangent_angle_deg: f32,
 ) -> Result<SharedShape, PhysicsError> {
-    use physics_api::bezier::{adaptive_sample, tangent_to_rotation};
+    use physics_api::bezier::{adaptive_sample, compute_rmf_frames, tangent_to_rotation};
 
     let max_angle_rad = max_tangent_angle_deg.to_radians();
     let mut parts: Vec<(Pose, SharedShape)> = Vec::new();
@@ -358,7 +358,8 @@ fn bezier_rect_shape(
 
     for curve in segments {
         let samples = adaptive_sample(curve, max_segment_len_m, max_angle_rad);
-        for window in samples.windows(2) {
+        let frames = compute_rmf_frames(&samples, None);
+        for (i, window) in samples.windows(2).enumerate() {
             let start = &window[0];
             let end = &window[1];
             let delta = end.position.subtract(&start.position);
@@ -367,8 +368,12 @@ fn bezier_rect_shape(
                 continue;
             }
             let center = start.position.add(&end.position).scale(0.5);
-            let tangent = delta.normalized_or(start.tangent);
-            let rot = tangent_to_rotation(&tangent);
+            let rot = if i < frames.len() {
+                frames[i].to_quaternion()
+            } else {
+                let tangent = delta.normalized_or(start.tangent);
+                tangent_to_rotation(&tangent)
+            };
             let half_len = chord_len * 0.5 + OVERLAP_M * 0.5;
 
             let pose = to_pose(&PhysicsTransform::new(center, rot));
