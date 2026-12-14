@@ -174,11 +174,18 @@ pub(super) fn move_character(
                 continue;
             };
             if body.is_dynamic() {
-                let current_speed = body.linvel().dot(push_direction);
-                let speed_gain = (push_speed - current_speed).max(0.0);
-                if speed_gain > 0.0 {
-                    let impulse = push_direction * speed_gain * body.mass();
-                    body.apply_impulse(impulse, true);
+                let body_mass = body.mass();
+                // Finite human soldier push strength (~600 N max push force; objects
+                // heavier than 400 kg cannot be budged by walking, though explosions still move them).
+                if body_mass <= 400.0 {
+                    let current_speed = body.linvel().dot(push_direction);
+                    let speed_gain = (push_speed - current_speed).max(0.0);
+                    if speed_gain > 0.0 {
+                        let max_push_impulse = 600.0_f32 * world.integration_parameters.dt;
+                        let desired_impulse = speed_gain * body_mass;
+                        let impulse = push_direction * desired_impulse.min(max_push_impulse);
+                        body.apply_impulse(impulse, true);
+                    }
                 }
             }
         }
