@@ -1,6 +1,9 @@
 use game_types::{EntityId, Vec3};
 use physics_api::{DynamicBodyDesc, PhysicsError, PhysicsHandle, PhysicsTransform};
-use rapier3d::prelude::{ColliderBuilder, Pose, RigidBodyBuilder, RigidBodyHandle};
+use rapier3d::prelude::{
+    ColliderBuilder, Group, InteractionGroups, InteractionTestMode, Pose, RigidBodyBuilder,
+    RigidBodyHandle,
+};
 
 use crate::{
     conversions, validation,
@@ -65,6 +68,7 @@ pub(super) fn remove(world: &mut RapierWorld, handle: PhysicsHandle) -> Result<(
         .ok_or(PhysicsError::InvalidHandle(handle))?;
     world.objects.remove(&handle);
     world.entities_by_collider.remove(&collider_handle);
+    world.debris_colliders.remove(&collider_handle);
     Ok(())
 }
 
@@ -106,6 +110,58 @@ pub(super) fn apply_impulse_at_point(
     Ok(())
 }
 
+/// Sets linear and angular damping on a dynamic body.
+pub(super) fn set_damping(
+    world: &mut RapierWorld,
+    handle: PhysicsHandle,
+    linear_damping: f32,
+    angular_damping: f32,
+) -> Result<(), PhysicsError> {
+    if !linear_damping.is_finite() || linear_damping < 0.0 {
+        return Err(PhysicsError::InvalidDescription(
+            "linear damping must be non-negative and finite".into(),
+        ));
+    }
+    if !angular_damping.is_finite() || angular_damping < 0.0 {
+        return Err(PhysicsError::InvalidDescription(
+            "angular damping must be non-negative and finite".into(),
+        ));
+    }
+    let body_handle = dynamic_body_handle(world, handle)?;
+    let body = world
+        .bodies
+        .get_mut(body_handle)
+        .ok_or(PhysicsError::InvalidHandle(handle))?;
+    body.set_linear_damping(linear_damping);
+    body.set_angular_damping(angular_damping);
+    Ok(())
+}
+
+/// Marks a dynamic body as non-blocking debris (such as a ragdoll limb).
+pub(super) fn set_debris(
+    world: &mut RapierWorld,
+    handle: PhysicsHandle,
+) -> Result<(), PhysicsError> {
+    let collider_handle = match world.objects.get(&handle) {
+        Some(WorldObject::DynamicBody { collider, .. }) => *collider,
+        _ => return Err(PhysicsError::InvalidHandle(handle)),
+    };
+    let collider = world
+        .colliders
+        .get_mut(collider_handle)
+        .ok_or(PhysicsError::InvalidHandle(handle))?;
+    // Debris belongs exclusively to GROUP_2 and only collides with GROUP_1
+    // (static scenery, dynamic props, and character bodies), so debris never
+    // collides with other debris limbs.
+    collider.set_collision_groups(InteractionGroups::new(
+        Group::GROUP_2,
+        Group::GROUP_1,
+        InteractionTestMode::And,
+    ));
+    world.debris_colliders.insert(collider_handle);
+    Ok(())
+}
+
 /// Reads the current transform for any live object represented by this handle.
 pub(super) fn body_transform(
     world: &RapierWorld,
@@ -130,6 +186,7 @@ pub(super) fn body_transform(
         WorldObject::DynamicBody { body, .. } | WorldObject::Character { body, .. } => {
             world.bodies.get(*body).map(|body| *body.position())
         }
+        WorldObject::Joint(_) => None,
     }
     .ok_or(PhysicsError::InvalidHandle(handle))?;
     Ok(conversions::from_pose(&pose))

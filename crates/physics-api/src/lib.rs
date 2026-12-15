@@ -21,7 +21,7 @@ pub use height_field_type::HeightFieldDesc;
 pub use phantom_types::{PhantomBehavior, PhantomColliderDesc, PhantomOverlap, PhantomRayHit};
 pub use physics_types::{
     CharacterDesc, CharacterMoveResult, DynamicBodyDesc, PhysicsHandle, RayHit, RayQuery,
-    StaticColliderDesc,
+    SphericalJointDesc, StaticColliderDesc,
 };
 pub use primitive_shape::{PlaneHalfExtents, PrimitiveShape};
 pub use shared_types::{PhysicsTransform, Quaternion};

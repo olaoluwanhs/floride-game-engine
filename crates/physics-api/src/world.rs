@@ -3,7 +3,7 @@ use game_types::{EntityId, Vec3};
 use crate::{
     CharacterDesc, CharacterMoveResult, DynamicBodyDesc, PhantomColliderDesc, PhantomOverlap,
     PhantomRayHit, PhysicsError, PhysicsHandle, PhysicsTransform, RayHit, RayQuery,
-    StaticColliderDesc,
+    SphericalJointDesc, StaticColliderDesc,
 };
 
 /// The physics operations needed by the game.
@@ -160,5 +160,39 @@ pub trait PhysicsWorld {
         _radius: f32,
     ) -> Result<Vec<(EntityId, PhysicsHandle, Vec3)>, PhysicsError> {
         Ok(Vec::new())
+    }
+
+    /// Connects two dynamic bodies with a spherical (ball-and-socket) joint.
+    fn create_spherical_joint(
+        &mut self,
+        _description: &SphericalJointDesc,
+    ) -> Result<PhysicsHandle, PhysicsError> {
+        Err(PhysicsError::BackendFailure(
+            "spherical joints are not supported by this physics backend".into(),
+        ))
+    }
+
+    /// Removes a previously created joint.
+    fn remove_joint(&mut self, _joint_handle: PhysicsHandle) -> Result<(), PhysicsError> {
+        Ok(())
+    }
+
+    /// Sets linear and angular velocity damping on a dynamic body.
+    fn set_body_damping(
+        &mut self,
+        _body_handle: PhysicsHandle,
+        _linear_damping: f32,
+        _angular_damping: f32,
+    ) -> Result<(), PhysicsError> {
+        Ok(())
+    }
+
+    /// Marks a dynamic body as non-blocking debris (such as a ragdoll limb).
+    ///
+    /// Debris bodies collide with static world geometry and regular dynamic props,
+    /// do not collide with other debris bodies, do not block character controllers,
+    /// and are ignored by standard gameplay raycasts.
+    fn set_body_debris(&mut self, _body_handle: PhysicsHandle) -> Result<(), PhysicsError> {
+        Ok(())
     }
 }

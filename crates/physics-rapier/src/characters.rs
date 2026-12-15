@@ -107,13 +107,17 @@ pub(super) fn move_character(
         .colliders
         .get(collider_handle)
         .ok_or(PhysicsError::InvalidHandle(handle))?;
+    let not_debris = |ch: rapier3d::prelude::ColliderHandle, _: &rapier3d::prelude::Collider| {
+        !world.debris_colliders.contains(&ch)
+    };
     let query_pipeline = world.broad_phase.as_query_pipeline(
         world.narrow_phase.query_dispatcher(),
         &world.bodies,
         &world.colliders,
         QueryFilter::new()
             .exclude_sensors()
-            .exclude_collider(collider_handle),
+            .exclude_collider(collider_handle)
+            .predicate(&not_debris),
     );
     let mut collided = false;
     // The controller calls this for encountered contacts. The API returns a
@@ -141,7 +145,10 @@ pub(super) fn move_character(
         let next_position =
             Pose::from_translation(character_body.translation() + applied_displacement);
         let character_aabb = character_collider.shape().compute_aabb(&next_position);
-        for (_other_collider, collider) in world.colliders.iter() {
+        for (other_collider, collider) in world.colliders.iter() {
+            if world.debris_colliders.contains(&other_collider) {
+                continue;
+            }
             let Some(body_handle) = collider.parent() else {
                 continue;
             };

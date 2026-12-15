@@ -16,6 +16,7 @@
 mod characters;
 mod conversions;
 mod dynamic_bodies;
+mod joints;
 mod phantom_colliders;
 mod queries;
 mod static_colliders;

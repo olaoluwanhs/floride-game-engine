@@ -9,8 +9,12 @@ pub(super) fn raycast(
     query: &RayQuery,
 ) -> Result<Option<RayHit>, PhysicsError> {
     validation::validate_ray(query)?;
-    // Exclude the caller's entity but keep anonymous colliders, such as walls.
+    // Exclude debris (ragdoll limbs) and the caller's entity, while keeping
+    // anonymous solid colliders such as walls and terrain.
     let predicate = |collider_handle: ColliderHandle, _collider: &Collider| {
+        if world.debris_colliders.contains(&collider_handle) {
+            return false;
+        }
         world
             .entities_by_collider
             .get(&collider_handle)

@@ -4,12 +4,14 @@ use game_types::{EntityId, Vec3};
 use physics_api::{PhysicsError, PhysicsHandle};
 use rapier3d::control::KinematicCharacterController;
 use rapier3d::prelude::{
-    BroadPhaseBvh, CCDSolver, ColliderHandle, ColliderSet, ImpulseJointSet, IntegrationParameters,
-    IslandManager, MultibodyJointSet, NarrowPhase, PhysicsPipeline, RigidBodyHandle, RigidBodySet,
-    SoftBodySet, Vector,
+    BroadPhaseBvh, CCDSolver, ColliderHandle, ColliderSet, ImpulseJointHandle, ImpulseJointSet,
+    IntegrationParameters, IslandManager, MultibodyJointSet, NarrowPhase, PhysicsPipeline,
+    RigidBodyHandle, RigidBodySet, SoftBodySet, Vector,
 };
 
-use crate::{characters, dynamic_bodies, phantom_colliders, queries, static_colliders, stepping};
+use crate::{
+    characters, dynamic_bodies, joints, phantom_colliders, queries, static_colliders, stepping,
+};
 
 /// A physics world backed by Rapier 3D.
 ///
@@ -54,6 +56,8 @@ pub struct RapierWorld {
     pub(crate) phantom_colliders: HashSet<ColliderHandle>,
     /// Limits phantom raycasts to sensors explicitly configured as ray targets.
     pub(crate) phantom_ray_targets: HashSet<ColliderHandle>,
+    /// Tracks debris colliders (such as ragdoll limbs) ignored by raycasts and character sweeps.
+    pub(crate) debris_colliders: HashSet<ColliderHandle>,
     /// Monotonically assigns adapter-owned handles rather than exposing Rapier handles.
     pub(crate) next_handle: u64,
 }
@@ -80,6 +84,7 @@ pub(crate) enum WorldObject {
         controller: KinematicCharacterController,
         is_grounded: bool,
     },
+    Joint(ImpulseJointHandle),
 }
 
 impl RapierWorld {
@@ -120,6 +125,7 @@ impl RapierWorld {
             entities_by_collider: HashMap::new(),
             phantom_colliders: HashSet::new(),
             phantom_ray_targets: HashSet::new(),
+            debris_colliders: HashSet::new(),
             next_handle: 1,
         }
     }
@@ -294,5 +300,33 @@ impl physics_api::PhysicsWorld for RapierWorld {
         radius: f32,
     ) -> Result<Vec<(EntityId, PhysicsHandle, Vec3)>, PhysicsError> {
         dynamic_bodies::bodies_in_radius(self, center, radius)
+    }
+
+    /// Connects two dynamic bodies with a spherical (ball-and-socket) joint.
+    fn create_spherical_joint(
+        &mut self,
+        description: &physics_api::SphericalJointDesc,
+    ) -> Result<PhysicsHandle, PhysicsError> {
+        joints::create_spherical(self, description)
+    }
+
+    /// Removes a previously created joint.
+    fn remove_joint(&mut self, joint_handle: PhysicsHandle) -> Result<(), PhysicsError> {
+        joints::remove(self, joint_handle)
+    }
+
+    /// Sets linear and angular damping on a dynamic body.
+    fn set_body_damping(
+        &mut self,
+        body_handle: PhysicsHandle,
+        linear_damping: f32,
+        angular_damping: f32,
+    ) -> Result<(), PhysicsError> {
+        dynamic_bodies::set_damping(self, body_handle, linear_damping, angular_damping)
+    }
+
+    /// Marks a dynamic body as non-blocking debris (such as a ragdoll limb).
+    fn set_body_debris(&mut self, body_handle: PhysicsHandle) -> Result<(), PhysicsError> {
+        dynamic_bodies::set_debris(self, body_handle)
     }
 }

@@ -76,6 +76,9 @@ pub const CHUNK_MODE: u16 = 0x000B;
 /// Extended chunk type: Collectible health and ammunition pickups.
 pub const CHUNK_PICKUPS: u16 = 0x000C;
 
+/// Extended chunk type: Articulated multi-limb physics ragdolls for eliminated actors.
+pub const CHUNK_RAGDOLLS: u16 = 0x000D;
+
 /// Enemy behavior state tag in [`CHUNK_ENEMIES`].
 pub const ENEMY_BEHAVIOR_PATROL: u8 = 0;
 /// Enemy behavior state tag in [`CHUNK_ENEMIES`].
@@ -86,6 +89,10 @@ pub const ENEMY_BEHAVIOR_ATTACK: u8 = 2;
 pub const ENEMY_BEHAVIOR_RELOADING: u8 = 3;
 /// Enemy behavior state tag in [`CHUNK_ENEMIES`].
 pub const ENEMY_BEHAVIOR_DEAD: u8 = 4;
+/// Enemy behavior state tag in [`CHUNK_ENEMIES`] (sprinting to or hunkering behind cover).
+pub const ENEMY_BEHAVIOR_TAKE_COVER: u8 = 5;
+/// Enemy behavior state tag in [`CHUNK_ENEMIES`] (coordinated squad flanking maneuver).
+pub const ENEMY_BEHAVIOR_FLANK: u8 = 6;
 
 /// Match progression status tag in [`CHUNK_MODE`].
 pub const MATCH_STATUS_ACTIVE: u8 = 0;
@@ -98,6 +105,10 @@ pub const MATCH_STATUS_DEFEAT: u8 = 2;
 pub const PICKUP_KIND_HEALTH: u8 = 1;
 /// Pickup kind tag in [`CHUNK_PICKUPS`]: Ammunition reserve item.
 pub const PICKUP_KIND_AMMO: u8 = 2;
+/// Pickup kind tag in [`CHUNK_PICKUPS`]: Ballistic shield / armor restore item.
+pub const PICKUP_KIND_SHIELD: u8 = 3;
+/// Pickup kind tag in [`CHUNK_PICKUPS`]: Temporary combat overdrive powerup item.
+pub const PICKUP_KIND_POWERUP: u8 = 4;
 
 /// Entity kind tag: Local player character (`CHUNK_WORLD_TRANSFORMS` / `CHUNK_ENTITY_METADATA`).
 pub const ENTITY_KIND_PLAYER: u8 = 1;
@@ -990,6 +1001,70 @@ pub fn decode_pickups(payload: &[u8]) -> Result<Vec<PickupRecord>, ProtocolError
             health_amount: cursor.read_f32()?,
             weapon_id: cursor.read_u32()?,
             reserve_rounds: cursor.read_u32()?,
+        });
+    }
+    Ok(out)
+}
+
+/// World-space transform for a single ragdoll limb rigid body.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RagdollLimbRecord {
+    pub position: [f32; 3],
+    pub rotation: [f32; 4],
+}
+
+/// Articulated multi-limb ragdoll state encoded in [`CHUNK_RAGDOLLS`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct RagdollRecord {
+    pub enemy_id: u32,
+    pub spawn_yaw: f32,
+    pub limbs: Vec<RagdollLimbRecord>,
+}
+
+/// Serializes `records` into a [`CHUNK_RAGDOLLS`] payload.
+pub fn encode_ragdolls(records: &[RagdollRecord]) -> Vec<u8> {
+    let mut buf = Vec::with_capacity(4 + records.len() * (9 + 11 * 28));
+    buf.extend_from_slice(&(records.len() as u32).to_le_bytes());
+    for rec in records {
+        buf.extend_from_slice(&rec.enemy_id.to_le_bytes());
+        buf.extend_from_slice(&rec.spawn_yaw.to_le_bytes());
+        let limb_count = rec.limbs.len().min(u8::MAX as usize);
+        buf.push(limb_count as u8);
+        for limb in &rec.limbs[..limb_count] {
+            push_vec3(&mut buf, limb.position);
+            for comp in limb.rotation {
+                buf.extend_from_slice(&comp.to_le_bytes());
+            }
+        }
+    }
+    buf
+}
+
+/// Decodes a [`CHUNK_RAGDOLLS`] payload safely without panicking on truncated input.
+pub fn decode_ragdolls(payload: &[u8]) -> Result<Vec<RagdollRecord>, ProtocolError> {
+    let mut cursor = PayloadCursor::new(CHUNK_RAGDOLLS, payload);
+    let count = cursor.read_u32()? as usize;
+    let mut out = Vec::with_capacity(count.min(payload.len() / 9));
+    for _ in 0..count {
+        let enemy_id = cursor.read_u32()?;
+        let spawn_yaw = cursor.read_f32()?;
+        let limb_count = cursor.read_u8()? as usize;
+        let mut limbs = Vec::with_capacity(limb_count.min(payload.len() / 28));
+        for _ in 0..limb_count {
+            limbs.push(RagdollLimbRecord {
+                position: cursor.read_vec3()?,
+                rotation: [
+                    cursor.read_f32()?,
+                    cursor.read_f32()?,
+                    cursor.read_f32()?,
+                    cursor.read_f32()?,
+                ],
+            });
+        }
+        out.push(RagdollRecord {
+            enemy_id,
+            spawn_yaw,
+            limbs,
         });
     }
     Ok(out)

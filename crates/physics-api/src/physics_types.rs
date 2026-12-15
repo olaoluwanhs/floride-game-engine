@@ -134,6 +134,31 @@ pub struct RayHit {
     pub entity_id: Option<EntityId>,
 }
 
+/// Description of a ball-and-socket (spherical) joint between two dynamic bodies.
+///
+/// The joint locks relative translation at `anchor_a` (in `body_a` local space)
+/// and `anchor_b` (in `body_b` local space) while allowing bounded rotation along
+/// the local X, Y, and Z angular axes (in radians).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SphericalJointDesc {
+    /// First dynamic body attached to the joint (typically the parent limb).
+    pub body_a: PhysicsHandle,
+    /// Second dynamic body attached to the joint (typically the child limb).
+    pub body_b: PhysicsHandle,
+    /// Joint anchor point in `body_a`'s local space, in meters.
+    pub anchor_a: Vec3,
+    /// Joint anchor point in `body_b`'s local space, in meters.
+    pub anchor_b: Vec3,
+    /// Minimum and maximum rotation limits around the joint X axis, in radians.
+    pub limits_x: [f32; 2],
+    /// Minimum and maximum rotation limits around the joint Y (twist) axis, in radians.
+    pub limits_y: [f32; 2],
+    /// Minimum and maximum rotation limits around the joint Z axis, in radians.
+    pub limits_z: [f32; 2],
+    /// Whether the two directly connected bodies can collide with each other.
+    pub contacts_enabled: bool,
+}
+
 #[cfg(test)]
 mod tests {
     use super::{CharacterDesc, DynamicBodyDesc, PhysicsHandle};
